@@ -1,0 +1,54 @@
+# Dependencies
+node_modules/
+
+# Environment files (contain API keys)
+.env
+.env.local
+.env.*.local
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Build output (if we add TypeScript later)
+dist/
+build/
+
+# Test coverage
+coverage/
+
+# Deletion recovery cache (contains user data - do not commit)
+.cache/
+
+# Local MCP config (per-user default project)
+.mcp.json
+
+# Backup files
+*.backup
+
+# AI files
+.claude/
+.cursor/
+.windsurf/
+.codeium/
+.continue/
+.codex/
+.gemini/
+.roo/
+.kilocode/
+.cline/
+.amazonq/
+.junie/
+.specstory/
+.aider*
