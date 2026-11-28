@@ -816,6 +816,14 @@ test('Compact output - truncates descriptions only in multi-item results', () =>
   assert.ok(multi.items[0].description.includes('[truncated'));
 });
 
+test('Compact output - write tools drop echoed descriptions', () => {
+  const created = { items: [{ designElementId: 1, name: 'E', description: 'long text' }], total: 1, successful: 1, failed: 0 };
+  assert.deepStrictEqual(compactOutput(created, 'create_design_elements'), { items: [{ designElementId: 1, name: 'E' }], total: 1, successful: 1, failed: 0 });
+  assert.deepStrictEqual(compactOutput(created, 'update_design_elements'), { items: [{ designElementId: 1, name: 'E' }], total: 1, successful: 1, failed: 0 });
+  assert.strictEqual((compactOutput(created, 'get_design_element') as any).items[0].description, 'long text');
+  assert.strictEqual((compactOutput(created) as any).items[0].description, 'long text');
+});
+
 // ============ RUN ALL TESTS ============
 
 console.log('Running HacknPlan MCP Test Suite...\n');

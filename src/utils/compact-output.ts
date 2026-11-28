@@ -66,6 +66,19 @@ const REFERENCE_KEPT_KEYS = new Set(['name', 'title', 'status']);
 // Descriptions in multi-item results are cut to this many characters
 const LIST_DESCRIPTION_MAX_LENGTH = 200;
 
+// Write tools echo back the text the caller just sent: these keys are dropped from their results
+const WRITE_TOOL_PREFIXES = ['create_', 'update_'];
+const ECHOED_TEXT_KEYS = new Set(['description']);
+
+interface CompactOptions {
+  truncateDescriptions: boolean;
+  dropEchoedText: boolean;
+}
+
+function isWriteTool(toolName: string): boolean {
+  return WRITE_TOOL_PREFIXES.some((prefix) => toolName.startsWith(prefix));
+}
+
 export function isRawOutputEnabled(): boolean {
   return process.env.HACKNPLAN_RAW_OUTPUT === 'true';
 }
@@ -73,19 +86,19 @@ export function isRawOutputEnabled(): boolean {
 /**
  * Serializes a tool result for the model: compacted and minified, or raw and pretty-printed.
  */
-export function formatToolResult(result: unknown): string {
+export function formatToolResult(result: unknown, toolName = ''): string {
   if (isRawOutputEnabled()) {
     return JSON.stringify(result, null, 2);
   }
-  return JSON.stringify(compactOutput(result)) ?? 'null';
+  return JSON.stringify(compactOutput(result, toolName)) ?? 'null';
 }
 
 /**
  * Returns a compacted deep copy of a tool result.
  */
-export function compactOutput(value: unknown): unknown {
-  const truncateDescriptions = isMultiItemResult(value);
-  return compactValue(value, '', truncateDescriptions);
+export function compactOutput(value: unknown, toolName = ''): unknown {
+  const options: CompactOptions = { truncateDescriptions: isMultiItemResult(value), dropEchoedText: isWriteTool(toolName) };
+  return compactValue(value, '', options);
 }
 
 function isMultiItemResult(value: unknown): boolean {
@@ -102,9 +115,9 @@ function isIdKey(key: string): boolean {
   return key !== 'projectId' && key.endsWith('Id');
 }
 
-function compactValue(value: unknown, parentKey: string, truncateDescriptions: boolean): unknown {
+function compactValue(value: unknown, parentKey: string, options: CompactOptions): unknown {
   if (Array.isArray(value)) {
-    return value.map((element) => compactValue(element, parentKey, truncateDescriptions));
+    return value.map((element) => compactValue(element, parentKey, options));
   }
   if (!isPlainObject(value)) {
     return value;
@@ -134,12 +147,14 @@ function compactValue(value: unknown, parentKey: string, truncateDescriptions: b
     if (entry === true && TRUE_DROPPED_KEYS.has(key)) continue;
     if (Array.isArray(entry) && entry.length === 0 && key !== 'items') continue;
 
-    if (key === 'description' && truncateDescriptions && typeof entry === 'string' && entry.length > LIST_DESCRIPTION_MAX_LENGTH) {
+    if (options.dropEchoedText && ECHOED_TEXT_KEYS.has(key)) continue;
+
+    if (key === 'description' && options.truncateDescriptions && typeof entry === 'string' && entry.length > LIST_DESCRIPTION_MAX_LENGTH) {
       compacted[key] = `${entry.slice(0, LIST_DESCRIPTION_MAX_LENGTH)}… [truncated: fetch the single item for the full text]`;
       continue;
     }
 
-    const compactedEntry = compactValue(entry, key, truncateDescriptions);
+    const compactedEntry = compactValue(entry, key, options);
     if (isPlainObject(compactedEntry) && Object.keys(compactedEntry).length === 0) continue;
     compacted[key] = compactedEntry;
   }
