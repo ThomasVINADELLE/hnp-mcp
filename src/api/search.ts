@@ -61,7 +61,8 @@ export async function searchWorkItems(
   if (filters.categoryId) apiParams.categoryId = filters.categoryId;
   if (filters.stageId) apiParams.stageId = filters.stageId;
   if (filters.milestoneId) apiParams.milestoneId = filters.milestoneId;
-  if (filters.assignedUserId) apiParams.assignedUserId = filters.assignedUserId;
+  // The API filters assignees with "userId"
+  if (filters.assignedUserId) apiParams.userId = filters.assignedUserId;
 
   // Fetch paginated results with safety limit
   while (hasMore && pageCount < MAX_PAGES) {

@@ -316,7 +316,7 @@ export const getMyTasks: ToolDefinition<GetMyTasksArgs> = {
     // Fetch ALL assigned work items (paginated, auto-fetch mode only)
     const items = await fetchServerSidePaginatedData<any>(
       (offset, limit) => {
-        let endpoint = `/projects/${args.projectId}/workitems?assignedUserId=${userId}&offset=${offset}&limit=${limit}`;
+        let endpoint = `/projects/${args.projectId}/workitems?userId=${userId}&offset=${offset}&limit=${limit}`;
         if (args.boardId) endpoint += `&boardId=${args.boardId}`;
         return ctx.httpRequest<APIResponse<HacknPlanWorkItem>>(endpoint);
       },

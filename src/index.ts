@@ -378,7 +378,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   try {
     const context = createToolContext();
     const result = await executeTool(toolRegistry, name, args, context, SLIM_MODE);
-    return { content: [{ type: 'text', text: formatToolResult(result, name) }] };
+    return { content: [{ type: 'text', text: formatToolResult(result, name, args) }] };
   } catch (error) {
     return {
       content: [{ type: 'text', text: `Error: ${(error as Error).message}` }],

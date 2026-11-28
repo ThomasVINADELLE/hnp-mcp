@@ -824,6 +824,41 @@ test('Compact output - write tools drop echoed descriptions', () => {
   assert.strictEqual((compactOutput(created) as any).items[0].description, 'long text');
 });
 
+test('Compact output - write tools keep only ids, titles and the fields the caller sent', () => {
+  const updated = {
+    items: [{
+      workItemId: 7, parentStoryId: 3, title: 'Task', isStory: false,
+      category: { categoryId: 1, name: 'Programming' }, stage: { stageId: 1, name: 'Planned', status: 'created' },
+      designElement: { designElementId: 44, name: 'Progression System' },
+      user: { id: 9, username: 'u', name: 'User' }, board: { boardId: 2, milestoneId: 1, name: 'Board' },
+      assignedUsers: [{ id: 9, username: 'u', name: 'User' }], tags: [{ tagId: 5, name: 'A1' }],
+      importanceLevel: { importanceLevelId: 3, name: 'Normal' },
+    }],
+    total: 1, successful: 1, failed: 0,
+  };
+  const linkArgs = { projectId: 1, items: [{ workItemId: 7, designElementId: 44 }] };
+  assert.deepStrictEqual(compactOutput(updated, 'update_work_items', linkArgs), {
+    items: [{ workItemId: 7, parentStoryId: 3, title: 'Task', designElement: { designElementId: 44, name: 'Progression System' } }],
+    total: 1, successful: 1, failed: 0,
+  });
+  const assignArgs = { items: [{ workItemId: 7, assignedUserIds: [9], tagIds: [5], isCompleted: true }] };
+  const assigned = compactOutput(updated, 'update_work_items', assignArgs) as any;
+  assert.deepStrictEqual(Object.keys(assigned.items[0]).sort(), ['assignedUsers', 'parentStoryId', 'stage', 'tags', 'title', 'workItemId']);
+  const listed = compactOutput(updated, 'list_work_items', linkArgs) as any;
+  assert.ok(listed.items[0].board && listed.items[0].assignedUsers);
+});
+
+test('list_work_items sends the assignee filter as userId', async () => {
+  const registry = createGlobalRegistry();
+  const tool = (registry as any).get ? (registry as any).get('list_work_items') : (registry as any).tools?.get('list_work_items');
+  assert.ok(tool, 'list_work_items is registered');
+  const urls: string[] = [];
+  const ctx = { httpRequest: async (url: string) => { urls.push(url); return { items: [], totalCount: 0, offset: 0, limit: 50 }; } } as any;
+  await tool.handler({ projectId: 1, boardId: 2, assignedUserId: 9, verbosity: 'full' }, ctx);
+  assert.ok(urls.length > 0);
+  assert.ok(urls.every((url) => url.includes('userId=9') && !url.includes('assignedUserId')), urls.join(' '));
+});
+
 // ============ RUN ALL TESTS ============
 
 console.log('Running HacknPlan MCP Test Suite...\n');

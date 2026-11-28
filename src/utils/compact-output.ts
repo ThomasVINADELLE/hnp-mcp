@@ -75,8 +75,52 @@ interface CompactOptions {
   dropEchoedText: boolean;
 }
 
+// Write results also drop every field the caller did not send, except these and the item's own numeric ids
+const WRITE_IDENTITY_KEYS = new Set(['id', 'name', 'title']);
+
 function isWriteTool(toolName: string): boolean {
   return WRITE_TOOL_PREFIXES.some((prefix) => toolName.startsWith(prefix));
+}
+
+// Request keys map to response keys: designElementId -> designElement, assignedUserIds -> assignedUsers
+function toResponseKey(key: string): string {
+  if (key === 'isCompleted') return 'stage';
+  if (key.endsWith('Ids')) return `${key.slice(0, -3)}s`;
+  if (key.endsWith('Id')) return key.slice(0, -2);
+  return key;
+}
+
+// Collects the field names the caller sent, from the items array or the root arguments
+function getRequestedKeys(args: unknown): Set<string> {
+  const requested = new Set<string>();
+  if (!isPlainObject(args)) return requested;
+  const sources = Array.isArray(args.items) ? args.items.filter(isPlainObject) : [args];
+  for (const source of sources) {
+    for (const key of Object.keys(source)) {
+      requested.add(key);
+      requested.add(toResponseKey(key));
+    }
+  }
+  return requested;
+}
+
+function keepEntityFields(value: unknown, requested: Set<string>): unknown {
+  if (Array.isArray(value)) return value.map((entry) => keepEntityFields(entry, requested));
+  if (!isPlainObject(value)) return value;
+  const kept: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    const isIdentity = WRITE_IDENTITY_KEYS.has(key) || (isIdKey(key) && typeof entry === 'number');
+    if (isIdentity || requested.has(key)) kept[key] = entry;
+  }
+  return kept;
+}
+
+// Batch results keep their counts, errors and warnings; only the returned entities are trimmed
+function keepRequestedFields(value: unknown, requested: Set<string>): unknown {
+  if (isPlainObject(value) && Array.isArray(value.items)) {
+    return { ...value, items: keepEntityFields(value.items, requested) };
+  }
+  return keepEntityFields(value, requested);
 }
 
 export function isRawOutputEnabled(): boolean {
@@ -86,19 +130,20 @@ export function isRawOutputEnabled(): boolean {
 /**
  * Serializes a tool result for the model: compacted and minified, or raw and pretty-printed.
  */
-export function formatToolResult(result: unknown, toolName = ''): string {
+export function formatToolResult(result: unknown, toolName = '', args: unknown = undefined): string {
   if (isRawOutputEnabled()) {
     return JSON.stringify(result, null, 2);
   }
-  return JSON.stringify(compactOutput(result, toolName)) ?? 'null';
+  return JSON.stringify(compactOutput(result, toolName, args)) ?? 'null';
 }
 
 /**
  * Returns a compacted deep copy of a tool result.
  */
-export function compactOutput(value: unknown, toolName = ''): unknown {
+export function compactOutput(value: unknown, toolName = '', args: unknown = undefined): unknown {
   const options: CompactOptions = { truncateDescriptions: isMultiItemResult(value), dropEchoedText: isWriteTool(toolName) };
-  return compactValue(value, '', options);
+  const compacted = compactValue(value, '', options);
+  return options.dropEchoedText ? keepRequestedFields(compacted, getRequestedKeys(args)) : compacted;
 }
 
 function isMultiItemResult(value: unknown): boolean {

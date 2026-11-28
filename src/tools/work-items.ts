@@ -223,7 +223,8 @@ export const listWorkItems: ToolDefinition<ListWorkItemsArgs> = {
     const baseParams = new URLSearchParams();
     if (args.boardId) baseParams.append('boardId', String(args.boardId));
     if (args.stageId) baseParams.append('stageId', String(args.stageId));
-    if (args.assignedUserId) baseParams.append('assignedUserId', String(args.assignedUserId));
+    // The API filters assignees with "userId"; an "assignedUserId" query parameter is silently ignored
+    if (args.assignedUserId) baseParams.append('userId', String(args.assignedUserId));
     if (args.categoryId) baseParams.append('categoryId', String(args.categoryId));
     if (args.milestoneId) baseParams.append('milestoneId', String(args.milestoneId));
     if (args.tagId) baseParams.append('tagId', String(args.tagId));

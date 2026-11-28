@@ -353,7 +353,7 @@ export const getMyCurrentTasks: ToolDefinition<GetMyCurrentTasksArgs, GetMyCurre
     // Fetch work items (auto-fetch all OR single page with metadata)
     const result = await fetchServerSidePaginatedData<any>(
       (offset, limit) => {
-        let endpoint = `/projects/${args.projectId}/workitems?assignedUserId=${userId}&offset=${offset}&limit=${limit}`;
+        let endpoint = `/projects/${args.projectId}/workitems?userId=${userId}&offset=${offset}&limit=${limit}`;
         if (args.boardId) {
           endpoint += `&boardId=${args.boardId}`;
         }
