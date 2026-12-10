@@ -12,6 +12,7 @@ import { boardTools } from './boards.js';
 import { milestoneTools } from './milestones.js';
 import { workItemTools } from './work-items.js';
 import { commentTools } from './comments.js';
+import { subTaskTools } from './subtasks.js';
 import { designElementTools } from './design-elements.js';
 import { configurationTools } from './configuration.js';
 import { advancedTools } from './advanced.js';
@@ -342,6 +343,7 @@ function getAllTools(): ToolDefinition[] {
     ...milestoneTools,
     ...workItemTools,
     ...commentTools,
+    ...subTaskTools,
     ...designElementTools,
     ...configurationTools,
     ...advancedTools,
