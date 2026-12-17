@@ -19,6 +19,7 @@ import { LRUCache } from './core/cache.js';
 import { TransactionContext, executeTransaction } from './core/transaction.js';
 import { createGlobalRegistry, getToolSchemas } from './tools/registry.js';
 import { compactOutput } from './utils/compact-output.js';
+import { updateSingleWorkItemExtended } from './internal/work-item-ops.js';
 
 // ============ LRU CACHE TESTS ============
 
@@ -857,6 +858,22 @@ test('list_work_items sends the assignee filter as userId', async () => {
   await tool.handler({ projectId: 1, boardId: 2, assignedUserId: 9, verbosity: 'full' }, ctx);
   assert.ok(urls.length > 0);
   assert.ok(urls.every((url) => url.includes('userId=9') && !url.includes('assignedUserId')), urls.join(' '));
+});
+
+test('update_work_items clears the tags with an empty tagIds and keeps them when it is omitted', async () => {
+  const calls: string[] = [];
+  const httpRequest = async (url: string, method: string = 'GET') => {
+    calls.push(`${method} ${url}`);
+    return url.endsWith('/tags') ? [{ tagId: 5, name: 'A1' }] : { workItemId: 7, title: 'Task', tags: [{ tagId: 5, name: 'A1' }] };
+  };
+  const ctx = { httpRequest, cache: { invalidate: () => {} } } as any;
+
+  await updateSingleWorkItemExtended({ projectId: 1, workItemId: 7, tagIds: [] }, ctx);
+  assert.deepStrictEqual(calls.filter((call) => !call.startsWith('GET')), ['DELETE /projects/1/workitems/7/tags/5']);
+
+  calls.length = 0;
+  await updateSingleWorkItemExtended({ projectId: 1, workItemId: 7, title: 'Renamed' }, ctx);
+  assert.deepStrictEqual(calls.filter((call) => !call.startsWith('GET')), ['PATCH /projects/1/workitems/7']);
 });
 
 // ============ RUN ALL TESTS ============

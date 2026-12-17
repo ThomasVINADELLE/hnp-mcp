@@ -538,7 +538,7 @@ export const updateWorkItems: ToolDefinition<UpdateWorkItemsArgs> = {
             tagIds: {
               type: 'array',
               description:
-                "Tag IDs (numbers) or names (strings). Auto-creates missing tags. E.g., [1, 'vulkan', 'new-tag']",
+                "Tag IDs (numbers) or names (strings), replacing the existing tags. Auto-creates missing tags. E.g., [1, 'vulkan', 'new-tag']. An empty array removes every tag.",
             },
             assignedUserIds: {
               type: 'array',

@@ -222,7 +222,8 @@ export async function updateSingleWorkItemExtended(
 
   // Phase 1: Resolve tags with auto-create
   let resolvedTagIds: number[] | undefined = undefined;
-  if (args.tagIds !== undefined && args.tagIds.length > 0) {
+  // An empty array is valid: it clears every tag of the work item
+  if (args.tagIds !== undefined) {
     resolvedTagIds = await resolveTagIdsWithAutoCreate(
       args.projectId,
       args.tagIds,
