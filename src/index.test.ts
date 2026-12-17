@@ -876,6 +876,47 @@ test('update_work_items clears the tags with an empty tagIds and keeps them when
   assert.deepStrictEqual(calls.filter((call) => !call.startsWith('GET')), ['PATCH /projects/1/workitems/7']);
 });
 
+test('get_blocking_items reads the dependencies returned by the API and skips the resolved ones', async () => {
+  const registry = createGlobalRegistry();
+  const tool = (registry as any).get ? (registry as any).get('get_blocking_items') : (registry as any).tools?.get('get_blocking_items');
+  assert.ok(tool, 'get_blocking_items is registered');
+  const response = [
+    { workItem: { workItemId: 294, title: 'Open' }, isResolved: false },
+    { workItem: { workItemId: 296, title: 'Done' }, isResolved: true },
+  ];
+  const ctx = { httpRequest: async () => response } as any;
+  const blocking = await tool.handler({ projectId: 1, workItemId: 298 }, ctx);
+  assert.deepStrictEqual(blocking, [{ workItemId: 294, title: 'Open' }]);
+});
+
+test('get_sprint_progress reads nested stages and counts the cards blocked by open predecessors', async () => {
+  const registry = createGlobalRegistry();
+  const tool = (registry as any).get ? (registry as any).get('get_sprint_progress') : (registry as any).tools?.get('get_sprint_progress');
+  assert.ok(tool, 'get_sprint_progress is registered');
+  const items = [
+    { workItemId: 1, title: 'Started', stage: { stageId: 2, name: 'In progress' }, estimatedCost: 3 },
+    { workItemId: 2, title: 'Waiting', stage: { stageId: 1, name: 'Planned' }, estimatedCost: 5 },
+    { workItemId: 3, title: 'Free', stage: { stageId: 1, name: 'Planned' }, estimatedCost: 1 },
+  ];
+  const ctx = {
+    httpRequest: async (url: string) => {
+      if (url.includes('/boards/')) return { boardId: 9, name: 'Board' };
+      if (url.endsWith('/workitems/2/dependencies')) return [{ workItem: items[0], isResolved: false }];
+      if (url.endsWith('/workitems/3/dependencies')) return [{ workItem: items[0], isResolved: true }];
+      if (url.endsWith('/dependencies')) return [];
+      return { items, totalCount: items.length };
+    },
+    getMetadata: async () => ({
+      stages: new Map([['planned', 1], ['in progress', 2]]),
+      stagesById: new Map([[1, { stageId: 1, name: 'Planned' }], [2, { stageId: 2, name: 'In progress' }]]),
+    }),
+  } as any;
+  const progress = await tool.handler({ projectId: 1, boardId: 9 }, ctx);
+  assert.strictEqual(progress.planned, 2);
+  assert.strictEqual(progress.inProgress, 1);
+  assert.strictEqual(progress.blocked, 1);
+});
+
 // ============ RUN ALL TESTS ============
 
 console.log('Running HacknPlan MCP Test Suite...\n');

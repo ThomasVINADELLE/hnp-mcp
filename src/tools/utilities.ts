@@ -20,6 +20,7 @@ import {
   type LogWorkSessionArgs as InternalLogWorkSessionArgs,
   type WorkSessionResult,
 } from '../internal/index.js';
+import { parsePredecessors } from '../utils/dependencies.js';
 
 // ============================================================================
 // Helper Functions
@@ -478,7 +479,7 @@ export const batchAssignTags: ToolDefinition<BatchAssignTagsArgs> = {
 
 export const getDependencyTree: ToolDefinition<GetDependencyTreeArgs> = {
   name: 'get_dependency_tree',
-  description: 'Get full dependency tree for a work item (all predecessors and successors)',
+  description: 'Get the direct predecessors of a work item, resolved ones included. The API does not return successors.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -488,7 +489,7 @@ export const getDependencyTree: ToolDefinition<GetDependencyTreeArgs> = {
     required: ['workItemId'],
   },
   handler: async (args, ctx) => {
-    const dependencies = await ctx.httpRequest<{ predecessors?: Array<{ predecessorId: number; workItemId: number }>; successors?: Array<any> }>(
+    const dependencies = await ctx.httpRequest<unknown>(
       `/projects/${args.projectId}/workitems/${args.workItemId}/dependencies`
     );
     return dependencies;
@@ -507,11 +508,12 @@ export const getBlockingItems: ToolDefinition<GetBlockingItemsArgs> = {
     required: ['workItemId'],
   },
   handler: async (args, ctx) => {
-    const dependencies = await ctx.httpRequest<{ predecessors?: Array<{ predecessorId: number; workItemId: number }>; successors?: Array<any> }>(
+    const dependencies = await ctx.httpRequest<unknown>(
       `/projects/${args.projectId}/workitems/${args.workItemId}/dependencies`
     );
-    // Filter for predecessors (items this depends on)
-    return dependencies.predecessors || [];
+    return parsePredecessors(dependencies)
+      .filter((link) => !link.isResolved)
+      .map((link) => link.workItem ?? { workItemId: link.predecessorId });
   },
 };
 

@@ -4,6 +4,7 @@
 import { ToolDefinition } from './types.js';
 import type { APIResponse, HacknPlanBoard, HacknPlanWorkItem } from '../types/hacknplan.js';
 import { fetchServerSidePaginatedData } from '../utils/pagination.js';
+import { parsePredecessors } from '../utils/dependencies.js';
 
 // ============================================================================
 // Type Definitions
@@ -521,14 +522,14 @@ export const getBlockers: ToolDefinition<GetBlockersArgs, GetBlockersResult> = {
     // Mode 1: Try premium dependency API
     for (const item of allItems) {
       try {
-        const depsResponse = await ctx.httpRequest<APIResponse<{ predecessorId: number; workItemId?: number }>>(
+        const depsResponse = await ctx.httpRequest<unknown>(
           `/projects/${args.projectId}/workitems/${item.workItemId}/dependencies`
         );
-        const deps = Array.isArray(depsResponse) ? depsResponse : (depsResponse.items || []);
+        const deps = parsePredecessors(depsResponse).filter((dep) => !dep.isResolved);
 
         // Transform API response to our dependency structure
         for (const dep of deps) {
-          const predecessor = itemsById.get(dep.predecessorId);
+          const predecessor = itemsById.get(dep.predecessorId) ?? dep.workItem;
           if (predecessor) {
             allDependencies.push({
               successorId: item.workItemId,
@@ -728,8 +729,10 @@ export const getSprintProgress: ToolDefinition<GetSprintProgressArgs, GetSprintP
 
     // Fetch metadata for stage lookups
     const metadata = await ctx.getMetadata(args.projectId!) as any;
-    const stages = metadata.stages || [];
-    const stageMap = new Map(stages.map((s: any) => [s.stageId, s.name]));
+    const stageMap = new Map<number, string>();
+    for (const [id, stage] of metadata.stagesById.entries()) {
+      stageMap.set(id, (stage as any).name);
+    }
 
     // Build items-by-id map for dependency analysis
     const itemsById = new Map<number, HacknPlanWorkItem>();
@@ -749,7 +752,9 @@ export const getSprintProgress: ToolDefinition<GetSprintProgressArgs, GetSprintP
       if (item.isCompleted) {
         completed++;
       } else {
-        const stageName = (stageMap.get(item.stageId) as string || '').toLowerCase();
+        // The API nests the stage: { stage: { stageId, name } }
+        const stageId = (item as any).stage?.stageId ?? item.stageId;
+        const stageName = (stageMap.get(stageId) || '').toLowerCase();
         if (stageName.includes('in progress') ||
             stageName.includes('in-progress') ||
             stageName.includes('doing')) {
@@ -802,13 +807,13 @@ export const getSprintProgress: ToolDefinition<GetSprintProgressArgs, GetSprintP
       if (!apiAvailable) break;
 
       try {
-        const depsResponse = await ctx.httpRequest<APIResponse<{ predecessorId: number; workItemId?: number }>>
-          (`/projects/${args.projectId}/workitems/${item.workItemId}/dependencies`
+        const depsResponse = await ctx.httpRequest<unknown>(
+          `/projects/${args.projectId}/workitems/${item.workItemId}/dependencies`
         );
-        const deps = Array.isArray(depsResponse) ? depsResponse : (depsResponse.items || []);
+        const deps = parsePredecessors(depsResponse).filter((dep) => !dep.isResolved);
 
         for (const dep of deps) {
-          const predecessor = itemsById.get(dep.predecessorId);
+          const predecessor = itemsById.get(dep.predecessorId) ?? dep.workItem;
           if (predecessor) {
             allDependencies.push({
               successorId: item.workItemId,
