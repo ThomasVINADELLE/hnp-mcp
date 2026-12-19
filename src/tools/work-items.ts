@@ -207,7 +207,7 @@ export const listWorkItems: ToolDefinition<ListWorkItemsArgs> = {
       milestoneId: { type: 'number', description: 'Filter by milestone' },
       tagId: { type: 'number', description: 'Filter by tag' },
       offset: { type: 'number', description: 'Skip first N items (default: 0)', minimum: 0 },
-      limit: { type: 'number', description: 'Max items to return (default: 50, max: 200)', minimum: 1, maximum: 200 },
+      limit: { type: 'number', description: 'Max items to return (default: 50, max: 100)', minimum: 1, maximum: 100 },
       verbosity: {
         type: 'string',
         enum: ['full', 'slim'],

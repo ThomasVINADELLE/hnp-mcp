@@ -334,7 +334,6 @@ function createToolContext(): ToolContext {
     paginateResults,
     searchWorkItems: (projectId: number, filters: any) =>
       searchWorkItems(
-        cache as any,
         hacknplanRequest,
         (pid: number) => getProjectMetadata(cache as LRUCache<ProjectMetadata>, hacknplanRequest, pid, CACHE_TTL),
         projectId,

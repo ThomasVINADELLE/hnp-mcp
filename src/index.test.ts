@@ -20,6 +20,7 @@ import { TransactionContext, executeTransaction } from './core/transaction.js';
 import { createGlobalRegistry, getToolSchemas } from './tools/registry.js';
 import { compactOutput } from './utils/compact-output.js';
 import { updateSingleWorkItemExtended } from './internal/work-item-ops.js';
+import { searchWorkItems } from './api/search.js';
 
 // ============ LRU CACHE TESTS ============
 
@@ -915,6 +916,54 @@ test('get_sprint_progress reads nested stages and counts the cards blocked by op
   assert.strictEqual(progress.planned, 2);
   assert.strictEqual(progress.inProgress, 1);
   assert.strictEqual(progress.blocked, 1);
+});
+
+// ============ SEARCH TESTS ============
+
+const SearchMetadata = async () => ({
+  tags: new Map([['tech debt', 18]]),
+  categories: new Map([['programming', 1]]),
+  importanceLevels: new Map([['urgent', 1]]),
+}) as any;
+
+test('search_work_items sends its filters in the query string and reads every page', async () => {
+  const requests: { url: string; body: unknown }[] = [];
+  const allItems = Array.from({ length: 130 }, (_, index) => ({ workItemId: index + 1, title: `Card ${index + 1}` }));
+  const httpRequest = async (url: string, _method?: string, body?: unknown) => {
+    requests.push({ url, body });
+    const query = new URL(url, 'http://localhost').searchParams;
+    const offset = Number(query.get('offset'));
+    const limit = Number(query.get('limit'));
+    return { items: allItems.slice(offset, offset + limit), totalCount: allItems.length, offset, limit };
+  };
+
+  const found = await searchWorkItems(httpRequest as any, SearchMetadata, 1, { boardId: 9, assignedUserId: 7 });
+
+  assert.strictEqual(found.length, 130);
+  assert.strictEqual(requests.length, 2);
+  assert.ok(requests.every(request => request.body === undefined), 'a GET request has no body');
+  assert.ok(requests.every(request => request.url.includes('boardId=9') && request.url.includes('userId=7')));
+  assert.ok(requests.every(request => Number(new URL(request.url, 'http://localhost').searchParams.get('limit')) <= 100));
+});
+
+test('search_work_items filters on the nested fields returned by the API', async () => {
+  const items = [
+    { workItemId: 1, title: 'Camera', description: 'Shake', stage: { stageId: 1, status: 'created' }, category: { categoryId: 1 }, importanceLevel: { importanceLevelId: 1 }, tags: [{ tagId: 18 }], assignedUsers: [{ id: 7 }], estimatedCost: 2 },
+    { workItemId: 2, title: 'Menu', stage: { stageId: 4, status: 'closed' }, category: { categoryId: 3 }, importanceLevel: { importanceLevelId: 4 }, estimatedCost: 8 },
+  ];
+  const httpRequest = async () => ({ items, totalCount: items.length });
+  const search = async (filters: any) => (await searchWorkItems(httpRequest as any, SearchMetadata, 1, filters)).map(item => item.workItemId);
+
+  assert.deepStrictEqual(await search({ tags: ['Tech Debt'] }), [1]);
+  assert.deepStrictEqual(await search({ categories: ['programming'] }), [1]);
+  assert.deepStrictEqual(await search({ importanceLevels: ['urgent'] }), [1]);
+  assert.deepStrictEqual(await search({ isCompleted: true }), [2]);
+  assert.deepStrictEqual(await search({ isCompleted: false }), [1]);
+  assert.deepStrictEqual(await search({ hasAssignedUsers: true }), [1]);
+  assert.deepStrictEqual(await search({ hasAssignedUsers: false }), [2]);
+  assert.deepStrictEqual(await search({ titleContains: 'cam' }), [1]);
+  assert.deepStrictEqual(await search({ descriptionContains: 'SHAKE' }), [1]);
+  assert.deepStrictEqual(await search({ minEstimate: 3 }), [2]);
 });
 
 // ============ RUN ALL TESTS ============

@@ -6,25 +6,37 @@ import type {
   HacknPlanWorkItem,
   SearchFilters,
   ProjectMetadata,
-  PaginatedResponse
+  APIResponse
 } from '../types/hacknplan.js';
-import type { LRUCache } from '../core/cache.js';
-import { getCacheKey } from '../core/cache.js';
-import { cacheOperation } from '../core/client.js';
+import { fetchServerSidePaginatedData } from '../utils/pagination.js';
 
-const MAX_PAGES = 100; // Prevent infinite loops
-const DEFAULT_PAGE_LIMIT = 200;
+/**
+ * Work item as the API returns it: related entities are nested objects, not flat IDs.
+ * The flat fields of HacknPlanWorkItem are kept as a fallback.
+ */
+type ApiWorkItem = HacknPlanWorkItem & {
+  category?: { categoryId: number };
+  stage?: { status?: string };
+  importanceLevel?: { importanceLevelId: number };
+  tags?: { tagId: number }[];
+  assignedUsers?: { id: number }[];
+};
+
+const getTagIds = (item: ApiWorkItem): number[] => item.tags?.map(tag => tag.tagId) ?? item.tagIds ?? [];
+const getCategoryId = (item: ApiWorkItem): number | undefined => item.category?.categoryId ?? item.categoryId;
+const getImportanceLevelId = (item: ApiWorkItem): number | undefined => item.importanceLevel?.importanceLevelId ?? item.importanceLevelId;
+const getAssignedUserCount = (item: ApiWorkItem): number => (item.assignedUsers ?? item.assignedUserIds ?? []).length;
+// The API has no completion flag on work items: a closed stage means completed.
+const isItemCompleted = (item: ApiWorkItem): boolean => item.stage?.status !== undefined ? item.stage.status === 'closed' : item.isCompleted === true;
 
 /**
  * Advanced multi-criteria search for work items with automatic pagination.
  *
  * Combines API-level filtering (board, category, stage, milestone, user) with
  * client-side filtering (tags, completion, title, description, estimates) to
- * support comprehensive search queries. Automatically fetches all pages up to
- * MAX_PAGES safety limit.
+ * support comprehensive search queries. Automatically fetches all pages.
  *
- * @param cache - LRU cache for API responses
- * @param httpRequest - HTTP request function
+ * @param httpRequest - HTTP request function (caches GET responses itself)
  * @param getMetadata - Metadata resolver for name→ID lookups
  * @param projectId - HacknPlan project ID
  * @param filters - Multi-criteria search filters (optional)
@@ -34,7 +46,7 @@ const DEFAULT_PAGE_LIMIT = 200;
  * @example
  * ```typescript
  * // Find incomplete Vulkan tasks in current sprint:
- * const items = await searchWorkItems(cache, httpRequest, getMetadata, 12345, {
+ * const items = await searchWorkItems(httpRequest, getMetadata, 12345, {
  *   boardId: 456,
  *   tags: ['vulkan', 'performance'],
  *   isCompleted: false,
@@ -43,45 +55,27 @@ const DEFAULT_PAGE_LIMIT = 200;
  * ```
  */
 export async function searchWorkItems(
-  cache: LRUCache<any>,
   httpRequest: <T>(endpoint: string, method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', body?: unknown, useCache?: boolean) => Promise<T>,
   getMetadata: (projectId: number) => Promise<ProjectMetadata>,
   projectId: number,
   filters: SearchFilters = {}
 ): Promise<HacknPlanWorkItem[]> {
-  let items: HacknPlanWorkItem[] = [];
-  let offset = 0;
-  const limit = DEFAULT_PAGE_LIMIT;
-  let hasMore = true;
-  let pageCount = 0;
-
-  // Build API query params from supported filters
-  const apiParams: Record<string, unknown> = {};
-  if (filters.boardId) apiParams.boardId = filters.boardId;
-  if (filters.categoryId) apiParams.categoryId = filters.categoryId;
-  if (filters.stageId) apiParams.stageId = filters.stageId;
-  if (filters.milestoneId) apiParams.milestoneId = filters.milestoneId;
+  // Filters go in the query string: a GET request cannot carry a body
+  const params = new URLSearchParams();
+  if (filters.boardId) params.append('boardId', String(filters.boardId));
+  if (filters.categoryId) params.append('categoryId', String(filters.categoryId));
+  if (filters.stageId) params.append('stageId', String(filters.stageId));
+  if (filters.milestoneId) params.append('milestoneId', String(filters.milestoneId));
   // The API filters assignees with "userId"
-  if (filters.assignedUserId) apiParams.userId = filters.assignedUserId;
+  if (filters.assignedUserId) params.append('userId', String(filters.assignedUserId));
 
-  // Fetch paginated results with safety limit
-  while (hasMore && pageCount < MAX_PAGES) {
-    const cacheKey = getCacheKey(`/projects/${projectId}/workitems`, { ...apiParams, offset, limit });
-    const result = await cacheOperation<PaginatedResponse<HacknPlanWorkItem>>(
-      cache,
-      cacheKey,
-      () => httpRequest(`/projects/${projectId}/workitems`, 'GET', { ...apiParams, offset, limit })
-    );
-
-    items = items.concat(result.items);
-    hasMore = result.offset + result.items.length < result.total;
-    offset += limit;
-    pageCount++;
-  }
-
-  if (pageCount >= MAX_PAGES && hasMore) {
-    console.error(`Warning: Hit pagination limit (${MAX_PAGES} pages, ${items.length} items). Results may be incomplete.`);
-  }
+  const result = await fetchServerSidePaginatedData<HacknPlanWorkItem>((offset, limit) => {
+    const pageParams = new URLSearchParams(params);
+    pageParams.append('offset', String(offset));
+    pageParams.append('limit', String(limit));
+    return httpRequest<APIResponse<HacknPlanWorkItem>>(`/projects/${projectId}/workitems?${pageParams.toString()}`);
+  });
+  const items = Array.isArray(result) ? result : result.items;
 
   // Apply client-side filters for criteria not supported by API
   return applyClientSideFilters(items, filters, getMetadata, projectId);
@@ -112,7 +106,7 @@ async function applyClientSideFilters(
   getMetadata: (projectId: number) => Promise<ProjectMetadata>,
   projectId: number
 ): Promise<HacknPlanWorkItem[]> {
-  let filtered = items;
+  let filtered: ApiWorkItem[] = items;
 
   // Filter by tag names or IDs
   if (filters.tags && filters.tags.length > 0) {
@@ -124,13 +118,13 @@ async function applyClientSideFilters(
       return id;
     });
     filtered = filtered.filter(item =>
-      item.tagIds && item.tagIds.some(tagId => tagIds.includes(tagId))
+      getTagIds(item).some(tagId => tagIds.includes(tagId))
     );
   }
 
   // Filter by completion status
   if (filters.isCompleted !== undefined) {
-    filtered = filtered.filter(item => item.isCompleted === filters.isCompleted);
+    filtered = filtered.filter(item => isItemCompleted(item) === filters.isCompleted);
   }
 
   // Filter by title pattern (case-insensitive substring match)
@@ -168,9 +162,10 @@ async function applyClientSideFilters(
       if (!id) throw new Error(`Unknown importance level: ${level}`);
       return id;
     });
-    filtered = filtered.filter(item =>
-      item.importanceLevelId && levelIds.includes(item.importanceLevelId)
-    );
+    filtered = filtered.filter(item => {
+      const levelId = getImportanceLevelId(item);
+      return levelId !== undefined && levelIds.includes(levelId);
+    });
   }
 
   // Filter by category names
@@ -182,18 +177,15 @@ async function applyClientSideFilters(
       if (!id) throw new Error(`Unknown category: ${cat}`);
       return id;
     });
-    filtered = filtered.filter(item =>
-      item.categoryId && categoryIds.includes(item.categoryId)
-    );
+    filtered = filtered.filter(item => {
+      const categoryId = getCategoryId(item);
+      return categoryId !== undefined && categoryIds.includes(categoryId);
+    });
   }
 
   // Filter by assigned user presence
   if (filters.hasAssignedUsers !== undefined) {
-    if (filters.hasAssignedUsers) {
-      filtered = filtered.filter(item => item.assignedUserIds && item.assignedUserIds.length > 0);
-    } else {
-      filtered = filtered.filter(item => !item.assignedUserIds || item.assignedUserIds.length === 0);
-    }
+    filtered = filtered.filter(item => (getAssignedUserCount(item) > 0) === filters.hasAssignedUsers);
   }
 
   return filtered;
