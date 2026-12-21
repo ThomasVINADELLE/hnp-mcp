@@ -2,7 +2,7 @@
  * Internal tag operations.
  *
  * These are reusable operations that are NOT exposed as MCP tools.
- * Tags are create-only (no update/delete in HacknPlan API).
+ * Tags can be created and deleted (DELETE /projects/{id}/tags/{tagId}).
  */
 
 import type {
@@ -21,6 +21,14 @@ export interface CreateTagArgs {
   projectId: number;
   name: string;
   color?: string;
+}
+
+/**
+ * Arguments for deleting a tag via internal operation.
+ */
+export interface TagIdArgs {
+  projectId: number;
+  tagId: number;
 }
 
 /**
@@ -65,6 +73,32 @@ export async function createSingleTag(
 
   return {
     data: result,
+    warnings: [],
+  };
+}
+
+/**
+ * Deletes a single project tag. HacknPlan also removes it from every work item that carried it.
+ *
+ * @param args - Project and tag IDs
+ * @param ctx - Internal context with HTTP and cache services
+ */
+export async function deleteSingleTag(
+  args: TagIdArgs,
+  ctx: InternalContext
+): Promise<InternalOperationResult<null>> {
+  await ctx.httpRequest<null>(
+    `/projects/${args.projectId}/tags/${args.tagId}`,
+    'DELETE'
+  );
+
+  // Tags are part of the metadata cache and of cached work items
+  ctx.cache.invalidate(`/projects/${args.projectId}/tags`);
+  ctx.cache.invalidate(`metadata:${args.projectId}`);
+  ctx.cache.invalidate(`/projects/${args.projectId}/workitems`);
+
+  return {
+    data: null,
     warnings: [],
   };
 }

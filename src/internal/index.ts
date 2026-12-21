@@ -141,11 +141,13 @@ export {
 // Tag operations
 export type {
   CreateTagArgs,
+  TagIdArgs,
   TagResult,
 } from './tag-ops.js';
 
 export {
   createSingleTag,
+  deleteSingleTag,
 } from './tag-ops.js';
 
 // Design element operations

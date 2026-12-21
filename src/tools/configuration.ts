@@ -12,6 +12,7 @@ import {
   deleteSingleStage,
   createSingleCategory,
   createSingleTag,
+  deleteSingleTag,
   batchInternalOperation,
   type CreateStageArgs as InternalCreateStageArgs,
   type UpdateStageArgs as InternalUpdateStageArgs,
@@ -20,6 +21,7 @@ import {
   type CreateCategoryArgs as InternalCreateCategoryArgs,
   type CategoryResult,
   type CreateTagArgs as InternalCreateTagArgs,
+  type TagIdArgs as InternalTagIdArgs,
   type TagResult,
 } from '../internal/index.js';
 import type { APIResponse, HacknPlanCategory, HacknPlanImportanceLevel, HacknPlanStage, HacknPlanTag, HacknPlanUser } from '../types/hacknplan.js';
@@ -671,6 +673,105 @@ export const createTags: ToolDefinition<CreateTagsArgs> = {
   },
 };
 
+interface DeleteTagsItem {
+  tagId: number;
+}
+
+interface DeleteTagsArgs {
+  projectId?: number;
+  items: DeleteTagsItem[];
+}
+
+interface DeleteTagsResult {
+  items: (null)[];
+  total: number;
+  successful: number;
+  failed: number;
+  errors: Array<{
+    index: number;
+    error: string;
+    item?: DeleteTagsItem;
+  }>;
+  warnings: string[];
+}
+
+export const deleteTags: ToolDefinition<DeleteTagsArgs> = {
+  name: 'delete_tags',
+  description:
+    'Delete one or more project tags (array-based, DESTRUCTIVE). HacknPlan also removes each tag ' +
+    'from every work item that carries it, on every board. Returns unified response with items array, counts, and per-item errors.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      projectId: {
+        type: 'number',
+        description: 'The project ID (optional if HACKNPLAN_DEFAULT_PROJECT set)',
+      },
+      items: {
+        type: 'array',
+        description: 'Array of tags to delete (1-100 items)',
+        items: {
+          type: 'object',
+          properties: {
+            tagId: { type: 'number', description: 'The tag ID to delete (from list_tags)' },
+          },
+          required: ['tagId'],
+        },
+        minItems: 1,
+        maxItems: 100,
+      },
+    },
+    required: ['items'],
+  },
+  handler: async (args, ctx): Promise<DeleteTagsResult> => {
+    if (!args.items || args.items.length === 0) {
+      throw new Error('items array is required and must contain at least 1 item');
+    }
+    if (args.items.length > 100) {
+      throw new Error('items array cannot exceed 100 items');
+    }
+
+    const internalCtx = toInternalContext(ctx);
+
+    const batchResult = await batchInternalOperation<InternalTagIdArgs, null>(
+      args.items.map((item) => ({
+        projectId: args.projectId!,
+        tagId: item.tagId,
+      })),
+      (internalArgs) => deleteSingleTag(internalArgs, internalCtx)
+    );
+
+    const errors = batchResult.errors.map((err) => ({
+      index: err.index,
+      error: err.error,
+      item: args.items[err.index],
+    }));
+
+    if (ctx.responseBuilder) {
+      if (batchResult.successful > 0) {
+        ctx.responseBuilder.info(
+          `Deleted ${batchResult.successful} of ${batchResult.total} tag(s)`
+        );
+      }
+      if (batchResult.failed > 0) {
+        ctx.responseBuilder.error(`Failed to delete ${batchResult.failed} tag(s)`);
+        errors.forEach((err) => {
+          ctx.responseBuilder!.error(`  [${err.index}] ${err.error}`);
+        });
+      }
+    }
+
+    return {
+      items: batchResult.items,
+      total: batchResult.total,
+      successful: batchResult.successful,
+      failed: batchResult.failed,
+      errors,
+      warnings: batchResult.warnings,
+    };
+  },
+};
+
 // ============================================================================
 // Tool Definitions - Importance Levels & Users
 // ============================================================================
@@ -788,6 +889,7 @@ export const configurationTools: ToolDefinition[] = [
   // Tags
   listTags,
   createTags,
+  deleteTags,
   // Other
   listImportanceLevels,
   listUsers,
