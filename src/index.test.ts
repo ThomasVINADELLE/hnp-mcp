@@ -970,3 +970,32 @@ test('search_work_items filters on the nested fields returned by the API', async
 
 console.log('Running HacknPlan MCP Test Suite...\n');
 console.log('All tests completed! ✓');
+
+test('Work sessions - list and correct logged hours', async () => {
+  const calls: Array<{ url: string; method?: string; body?: unknown }> = [];
+  const mockHttp: MockHttpHandler = async (url, method, body) => {
+    calls.push({ url, method, body });
+    if (method === 'PUT') return {};
+    return [{ workLogId: 7, value: 0.64 }, { workLogId: 8, value: 1 }];
+  };
+  const ctx = createMockContext(mockHttp, new TimeTrackingLRUCache(100)) as any;
+  const { createGlobalRegistry, executeTool } = await import('./tools/registry.js');
+  const registry = createGlobalRegistry();
+
+  const list = await executeTool(registry, 'list_work_sessions', { projectId: 1, workItemId: 127 }, ctx) as any;
+  assert.strictEqual(list.total, 2);
+  assert.strictEqual(list.totalHours, 1.64);
+
+  calls.length = 0;
+  const result = await executeTool(registry, 'update_work_sessions', {
+    projectId: 1,
+    items: [{ workItemId: 127, workLogId: 7, hours: 0.5 }, { workItemId: 127, workLogId: 8, hours: 0 }],
+  }, ctx) as any;
+
+  assert.strictEqual(result.successful, 1);
+  assert.strictEqual(result.failed, 1);
+  assert.strictEqual(calls.length, 1, 'The invalid item must not reach the API');
+  assert.ok(calls[0].url.endsWith('/projects/1/workitems/127/worklogs/7'));
+  assert.strictEqual(calls[0].method, 'PUT');
+  assert.strictEqual(calls[0].body, 0.5);
+});

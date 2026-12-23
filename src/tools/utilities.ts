@@ -716,6 +716,118 @@ export const logWorkSessions: ToolDefinition<LogWorkSessionsArgs> = {
   },
 };
 
+/**
+ * Work log as returned by the HacknPlan API.
+ */
+interface WorkLogEntry {
+  workLogId: number;
+  workItemId?: number;
+  value: number;
+  comment?: string;
+  creationDate?: string;
+  user?: { id: number; username?: string; name?: string };
+}
+
+interface ListWorkSessionsArgs {
+  projectId?: number;
+  workItemId: number;
+}
+
+interface UpdateWorkSessionsArgs {
+  projectId?: number;
+  items: Array<{ workItemId: number; workLogId: number; hours: number }>;
+}
+
+export const listWorkSessions: ToolDefinition<ListWorkSessionsArgs> = {
+  name: 'list_work_sessions',
+  description:
+    'List the time already logged on a work item. Each entry has its workLogId, hours (value), ' +
+    'comment, author and date. Returns { items, total, totalHours }.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      projectId: { type: 'number', description: 'The project ID (optional if HACKNPLAN_DEFAULT_PROJECT set)' },
+      workItemId: { type: 'number', description: 'The work item ID' },
+    },
+    required: ['workItemId'],
+  },
+  handler: async (args, ctx) => {
+    // projectId auto-resolved by registry
+    const response = await ctx.httpRequest<APIResponse<WorkLogEntry> | WorkLogEntry[]>(
+      `/projects/${args.projectId}/workitems/${args.workItemId}/worklogs`
+    );
+    const items = Array.isArray(response) ? response : (response.items || []);
+    return {
+      items,
+      total: items.length,
+      totalHours: Math.round(items.reduce((sum, item) => sum + item.value, 0) * 100) / 100,
+    };
+  },
+};
+
+export const updateWorkSessions: ToolDefinition<UpdateWorkSessionsArgs> = {
+  name: 'update_work_sessions',
+  description:
+    'Correct the hours of one or more work sessions already logged (array-based). The new value ' +
+    'replaces the old one. Get the workLogId from list_work_sessions. The comment cannot be changed.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      projectId: { type: 'number', description: 'The project ID (optional if HACKNPLAN_DEFAULT_PROJECT set)' },
+      items: {
+        type: 'array',
+        description: 'Work sessions to correct (1-100 items)',
+        minItems: 1,
+        maxItems: 100,
+        items: {
+          type: 'object',
+          properties: {
+            workItemId: { type: 'number', description: 'The work item ID' },
+            workLogId: { type: 'number', description: 'The work session ID (from list_work_sessions)' },
+            hours: { type: 'number', description: 'New number of hours (must be > 0)' },
+          },
+          required: ['workItemId', 'workLogId', 'hours'],
+        },
+      },
+    },
+    required: ['items'],
+  },
+  handler: async (args, ctx) => {
+    // projectId auto-resolved by registry
+    if (!args.items || args.items.length === 0) {
+      throw new Error('items array is required and must contain at least 1 item');
+    }
+    if (args.items.length > 100) {
+      throw new Error('items array cannot exceed 100 items');
+    }
+
+    const results = await batchInternalOperation(args.items, async (item) => {
+      if (!Number.isFinite(item.hours) || item.hours <= 0) {
+        throw new Error('hours must be greater than 0');
+      }
+      // API expects a plain number body, not a JSON object
+      await ctx.httpRequest(
+        `/projects/${args.projectId}/workitems/${item.workItemId}/worklogs/${item.workLogId}`,
+        'PUT',
+        item.hours
+      );
+      return { data: item, warnings: [] };
+    });
+
+    // Logged hours are part of the cached work items
+    ctx.cache.invalidate(`/projects/${args.projectId}/workitems`);
+
+    return {
+      items: results.items,
+      total: results.total,
+      successful: results.successful,
+      failed: results.failed,
+      errors: results.errors,
+      warnings: results.warnings,
+    };
+  },
+};
+
 // ============================================================================
 // Registry Export
 // ============================================================================
@@ -723,6 +835,8 @@ export const logWorkSessions: ToolDefinition<LogWorkSessionsArgs> = {
 export const utilityTools: ToolDefinition[] = [
   // Work logging (array-based v7.2.0+)
   logWorkSessions,  // Replaces: logWorkSession, batchLogWork
+  listWorkSessions,
+  updateWorkSessions,
 
   // Shortcuts
   getMyTasks,
